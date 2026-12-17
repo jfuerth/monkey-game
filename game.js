@@ -1,11 +1,26 @@
+const MONKEY_FRAMES = {
+    walk: [1, 2, 3, 4, 5].map((n) => `assets/monkey/monkey_walk_${n}.png`),
+    eat: [1, 2].map((n) => `assets/monkey/monkey_eat_banana_${n}.png`),
+    idle: 'assets/monkey/monkey_idle.png',
+};
+// The drawings are 256px squares; this shows the monkey at about the size of
+// the 100px square he replaces.
+const MONKEY_SCALE = 110 / 256;
+// Frames advanced per tick for each animation.
+const MONKEY_ANIMATION_SPEED = { walk: 0.15, eat: 0.05, idle: 0 };
+// Filled in once the images load; the button stays inactive until then.
+const MONKEY_TEXTURES = { walk: [], eat: [], idle: null };
+
 class Monkey {
     constructor(app, bananas) {
         this.app = app;
         this.bananas = bananas;
-        this.graphics = new PIXI.Graphics();
-        this.graphics.beginFill(0xDE3249);
-        this.graphics.drawRect(-50, -50, 100, 100);
-        this.graphics.endFill();
+        this.graphics = new PIXI.AnimatedSprite(MONKEY_TEXTURES.walk);
+        this.graphics.anchor.set(0.5);
+        this.animation = null;
+        this.setAnimation('walk');
+        this.facing = 1; // 1 faces right (as drawn), -1 faces left
+        this.applyFacing();
         this.graphics.x = app.screen.width / 2;
         this.graphics.y = app.screen.height / 2;
         
@@ -14,7 +29,7 @@ class Monkey {
         this.endX = 0;
         this.endY = 0;
         this.moveProgress = 0;
-        this.moveSpeed = 0.02;
+        this.moveSpeed = 0.008;
         
         this.bananaDropped = false;
         this.bananaDropProgress = 0;
@@ -30,6 +45,18 @@ class Monkey {
         app.stage.addChild(this.graphics);
     }
     
+    setAnimation(name) {
+        if (this.animation === name) return;
+        this.animation = name;
+        this.graphics.textures = name === 'idle' ? [MONKEY_TEXTURES.idle] : MONKEY_TEXTURES[name];
+        this.graphics.animationSpeed = MONKEY_ANIMATION_SPEED[name];
+        this.graphics.play();
+    }
+
+    applyFacing() {
+        this.graphics.scale.set(this.facing * MONKEY_SCALE, MONKEY_SCALE);
+    }
+
     getRandomEdgePoint() {
         const edge = Math.floor(Math.random() * 4);
         let x, y;
@@ -72,6 +99,12 @@ class Monkey {
             
             this.graphics.x = this.startX;
             this.graphics.y = this.startY;
+
+            // Straight up or down keeps the drawn, right-facing pose.
+            this.facing = this.endX < this.startX ? -1 : 1;
+            this.applyFacing();
+            this.graphics.rotation = 0;
+            this.setAnimation('walk');
             
             this.moveProgress = 0;
             this.state = 'moving';
@@ -114,15 +147,28 @@ class Monkey {
                 } else if (strategy === 'eat') {
                     this.state = 'eating';
                     this.eatTimer = 0;
+                    this.graphics.rotation = 0;
+                    this.setAnimation('eat');
                 }
+                return false;
             }
             this.graphics.rotation += 0.1 * delta; // Spin while slipping
             return false;
         }
         
         if (this.state === 'eating') {
+            // Another monkey sharing this banana finished it and removed it,
+            // so there is nothing left to eat: walk on.
+            if (this.collidedBanana && !this.bananas.includes(this.collidedBanana)) {
+                this.collidedBanana = null;
+                this.state = 'moving';
+                this.eatTimer = 0;
+                this.setAnimation('walk');
+                return false;
+            }
+
             this.eatTimer += delta / 60;
-            
+
             // Shrink the banana gradually
             if (this.collidedBanana) {
                 const shrinkRate = this.collidedBanana.originalSize / 5; // Shrink to zero over 5 seconds
@@ -141,11 +187,9 @@ class Monkey {
                 // Continue on the original path
                 this.state = 'moving';
                 this.eatTimer = 0;
+                this.setAnimation('walk');
                 // Don't return true - keep moving!
             }
-            // Eating animation (scale pulsing)
-            this.graphics.scale.x = 1 + Math.sin(this.eatTimer * 5) * 0.1;
-            this.graphics.scale.y = 1 + Math.sin(this.eatTimer * 5) * 0.1;
             return false;
         }
         
@@ -160,6 +204,7 @@ class Monkey {
                 if (this.checkCollision(banana)) {
                     this.state = 'slipping';
                     this.slipTimer = 0;
+                    this.setAnimation('idle');
                     this.collidedBanana = banana;
                     banana.incrementSlipCount(); // Increment the slip count
                     console.log('Monkey slipped on banana!');
@@ -191,16 +236,10 @@ class Monkey {
             this.graphics.y = this.startY + (this.endY - this.startY) * this.moveProgress;
         }
         
-        if (this.state === 'moving') {
-            this.graphics.rotation += 0.01 * delta;
-        }
-        
         return false; // Path not completed yet
     }
     
     destroy() {
-        this.graphics.scale.x = 1;
-        this.graphics.scale.y = 1;
         this.app.stage.removeChild(this.graphics);
         this.graphics.destroy();
     }
@@ -293,7 +332,7 @@ button.drawRoundedRect(0, 0, 150, 50, 10);
 button.endFill();
 button.x = app.screen.width / 2 - 75;
 button.y = app.screen.height - 100;
-button.interactive = true;
+button.interactive = false; // Enabled once the monkey images load
 button.buttonMode = true;
 app.stage.addChild(button);
 
@@ -306,6 +345,24 @@ const buttonText = new PIXI.Text('Click Me!', {
 buttonText.x = button.x + 75 - buttonText.width / 2;
 buttonText.y = button.y + 25 - buttonText.height / 2;
 app.stage.addChild(buttonText);
+
+PIXI.Assets.load([...MONKEY_FRAMES.walk, ...MONKEY_FRAMES.eat, MONKEY_FRAMES.idle])
+    .then((textures) => {
+        MONKEY_TEXTURES.walk = MONKEY_FRAMES.walk.map((path) => textures[path]);
+        MONKEY_TEXTURES.eat = MONKEY_FRAMES.eat.map((path) => textures[path]);
+        MONKEY_TEXTURES.idle = textures[MONKEY_FRAMES.idle];
+        button.interactive = true;
+    })
+    .catch((error) => {
+        // Show the failure on screen, or the button just looks broken.
+        buttonText.text = 'Images failed';
+        buttonText.x = button.x + 75 - buttonText.width / 2;
+        console.error(
+            'Could not load the monkey images. Serve the game with `npm start`; ' +
+            'browsers block image loading from file:// pages.',
+            error,
+        );
+    });
 
 button.on('pointerdown', () => {
     // Create a new monkey
